@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "924067448153",
+    "project_id": "califnco-ecommerce-7cdb7",
+    "storage_bucket": "califnco-ecommerce-7cdb7.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:924067448153:android:c57ecd8bfbbb3b4e95b848",
+        "android_client_info": {
+          "package_name": "com.califnco.mobile"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCTMlBFsXugVRwU2nxwLspMivbCiLox1IM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
