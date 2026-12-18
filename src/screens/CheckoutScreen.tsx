@@ -15,7 +15,13 @@ import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { RootStackParamList } from "../Navigator/AppNavigator";
 
 import { auth } from "../firebase/firebase";
-import { submitOrderRequest } from "../services/orderApi";
+import RazorpayCheckout from "react-native-razorpay";
+import {
+  type OrderResult,
+  startRazorpayPayment,
+  submitOrderRequest,
+  verifyRazorpayPayment,
+} from "../services/orderApi";
 import { useCart } from "../context/CartContext";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Checkout">;
@@ -86,19 +92,11 @@ export default function CheckoutScreen({ navigation }: Props) {
       return;
     }
 
-    if (paymentMethod === "ONLINE") {
-      Alert.alert(
-        "Coming Soon",
-        "Online payment is not available yet. Please select Cash on Delivery."
-      );
-      return;
-    }
-
     orderInProgress.current = true;
     setLoading(true);
 
     try {
-      const order = await submitOrderRequest("customer", {
+      const checkoutPayload = {
         customerName: name.trim(),
         phone: phone.trim(),
         deliveryAddress: {
@@ -111,13 +109,63 @@ export default function CheckoutScreen({ navigation }: Props) {
           productId: product.id,
           quantity,
         })),
-      }, currentUser);
+      };
+
+      let order: OrderResult;
+      let successTitle = "Order Placed Successfully!";
+      if (paymentMethod === "ONLINE") {
+        const paymentAttempt = await startRazorpayPayment(checkoutPayload, currentUser);
+
+        if (paymentAttempt.kind === "completed") {
+          order = paymentAttempt.order;
+        } else if (paymentAttempt.kind === "verify") {
+          order = await verifyRazorpayPayment(
+            paymentAttempt.requestId,
+            paymentAttempt.proof,
+            currentUser
+          );
+          successTitle = "Payment Successful!";
+        } else {
+          let proof: Awaited<ReturnType<typeof RazorpayCheckout.open>>;
+          try {
+            proof = await RazorpayCheckout.open({
+              key: paymentAttempt.order.keyId,
+              order_id: paymentAttempt.order.razorpayOrderId,
+              amount: String(paymentAttempt.order.amountPaise),
+              currency: "INR",
+              name: "Califnco Water Purifier",
+              description: "Water purifier order",
+              prefill: {
+                name: name.trim(),
+                contact: phone.trim(),
+                email: currentUser.email || "",
+              },
+              theme: { color: "#0877C9" },
+            });
+          } catch {
+            Alert.alert(
+              "Payment not completed",
+              "Checkout was closed or did not complete. Your cart is saved. If your bank shows a successful payment, do not pay again; retry this checkout to verify it."
+            );
+            return;
+          }
+
+          order = await verifyRazorpayPayment(
+            paymentAttempt.requestId,
+            proof,
+            currentUser
+          );
+          successTitle = "Payment Successful!";
+        }
+      } else {
+        order = await submitOrderRequest("customer", checkoutPayload, currentUser);
+      }
 
       // Clear cart only after successful order creation.
       clearCart();
 
       Alert.alert(
-        "Order Placed Successfully!",
+        successTitle,
         `Your Order ID:\n${order.orderId}`,
         [
           {
@@ -144,8 +192,16 @@ export default function CheckoutScreen({ navigation }: Props) {
     borderColor: "#DCE4ED",
     borderRadius: 10,
     padding: 14,
-    marginTop: 12,
+    marginTop: 6,
     fontSize: 15,
+    color: "#12343B",
+  };
+
+  const fieldLabelStyle = {
+    color: "#334155",
+    fontSize: 14,
+    fontWeight: "600" as const,
+    marginTop: 12,
   };
 
   return (
@@ -180,17 +236,21 @@ export default function CheckoutScreen({ navigation }: Props) {
           Delivery Details
         </Text>
 
+        <Text style={fieldLabelStyle}>Full name</Text>
         <TextInput
           style={inputStyle}
-          placeholder="Full Name"
+          placeholder="Enter your full name"
+          placeholderTextColor="#718096"
           value={name}
           onChangeText={setName}
           editable={!loading}
         />
 
+        <Text style={fieldLabelStyle}>Mobile number</Text>
         <TextInput
           style={inputStyle}
-          placeholder="Mobile Number"
+          placeholder="Enter your 10-digit mobile number"
+          placeholderTextColor="#718096"
           keyboardType="phone-pad"
           maxLength={10}
           value={phone}
@@ -198,26 +258,33 @@ export default function CheckoutScreen({ navigation }: Props) {
           editable={!loading}
         />
 
+        <Text style={fieldLabelStyle}>Delivery address</Text>
         <TextInput
           style={inputStyle}
-          placeholder="Full Delivery Address"
+          placeholder="House number, street, area, landmark"
+          placeholderTextColor="#718096"
           multiline
+          textAlignVertical="top"
           value={address}
           onChangeText={setAddress}
           editable={!loading}
         />
 
+        <Text style={fieldLabelStyle}>City</Text>
         <TextInput
           style={inputStyle}
-          placeholder="City"
+          placeholder="Enter your city"
+          placeholderTextColor="#718096"
           value={city}
           onChangeText={setCity}
           editable={!loading}
         />
 
+        <Text style={fieldLabelStyle}>PIN code</Text>
         <TextInput
           style={inputStyle}
-          placeholder="PIN Code"
+          placeholder="Enter your 6-digit PIN code"
+          placeholderTextColor="#718096"
           keyboardType="number-pad"
           maxLength={6}
           value={pincode}

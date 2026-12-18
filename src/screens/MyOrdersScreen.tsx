@@ -10,6 +10,7 @@ import {
 } from "react-native";
 
 import { SafeAreaView } from "react-native-safe-area-context";
+import { onAuthStateChanged } from "firebase/auth";
 import {
   collection,
   onSnapshot,
@@ -48,45 +49,59 @@ export default function MyOrdersScreen({ navigation }: Props) {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    const currentUser = auth.currentUser;
+    let unsubscribeOrders: (() => void) | undefined;
 
-    if (!currentUser) {
-      setError("Please log in to view your orders.");
-      setLoading(false);
-      return;
-    }
+    const unsubscribeAuth = onAuthStateChanged(auth, (currentUser) => {
+      unsubscribeOrders?.();
+      unsubscribeOrders = undefined;
+      setOrders([]);
+      setError("");
 
-    const ordersQuery = query(
-      collection(db, "orders"),
-      where("userId", "==", currentUser.uid)
-    );
-
-    const unsubscribe = onSnapshot(
-      ordersQuery,
-      (snapshot) => {
-        const orderList = snapshot.docs.map((orderDoc) => ({
-          id: orderDoc.id,
-          ...orderDoc.data(),
-        })) as Order[];
-
-        orderList.sort((a, b) => {
-          const dateA = a.createdAt?.toMillis?.() ?? 0;
-          const dateB = b.createdAt?.toMillis?.() ?? 0;
-          return dateB - dateA;
-        });
-
-        setOrders(orderList);
+      if (!currentUser) {
+        setError("Please log in to view your orders.");
         setLoading(false);
-        setError("");
-      },
-      (err) => {
-        console.error("Orders fetch error:", err);
-        setError("Unable to load orders. Please try again.");
-        setLoading(false);
+        return;
       }
-    );
 
-    return unsubscribe;
+      setLoading(true);
+
+      const ordersQuery = query(
+        collection(db, "orders"),
+        where("userId", "==", currentUser.uid)
+      );
+
+      unsubscribeOrders = onSnapshot(
+        ordersQuery,
+        (snapshot) => {
+          const orderList = snapshot.docs.map((orderDoc) => ({
+            id: orderDoc.id,
+            ...orderDoc.data(),
+          })) as Order[];
+
+          orderList.sort((a, b) => {
+            const dateA = a.createdAt?.toMillis?.() ?? 0;
+            const dateB = b.createdAt?.toMillis?.() ?? 0;
+            return dateB - dateA;
+          });
+
+          setOrders(orderList);
+          setLoading(false);
+          setError("");
+        },
+        (err) => {
+          if (auth.currentUser?.uid !== currentUser.uid) return;
+
+          console.error("Orders fetch error:", err);
+          setError("Unable to load orders. Please try again.");
+          setLoading(false);
+        }
+      );
+    });
+
+    return () => {
+      unsubscribeAuth();
+      unsubscribeOrders?.();
+    };
   }, []);
 
   const formatDate = (timestamp: any) => {
@@ -182,7 +197,9 @@ export default function MyOrdersScreen({ navigation }: Props) {
                 </Text>
 
                 <Text style={styles.detail}>
-                  Payment: {item.paymentMethod} ({item.paymentStatus})
+                  Payment: {item.paymentMethod === "RAZORPAY_TEST"
+                    ? "Razorpay (Test Mode)"
+                    : item.paymentMethod} ({item.paymentStatus})
                 </Text>
 
                 <Text style={styles.detail}>

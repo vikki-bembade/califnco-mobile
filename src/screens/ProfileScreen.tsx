@@ -42,7 +42,7 @@ export default function ProfileScreen() {
         const currentUser = auth.currentUser;
 
         if (!currentUser) {
-          navigation.replace("Login");
+          navigation.reset({ index: 0, routes: [{ name: "Login" }] });
           return;
         }
 
@@ -67,7 +67,7 @@ export default function ProfileScreen() {
     try {
       setLoggingOut(true);
       await signOut(auth);
-      navigation.replace("Login");
+      navigation.reset({ index: 0, routes: [{ name: "Login" }] });
     } catch (error) {
       console.error("Logout error:", error);
       Alert.alert("Error", "Unable to logout. Please try again.");

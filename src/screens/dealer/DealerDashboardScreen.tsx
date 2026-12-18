@@ -56,7 +56,7 @@ export default function DealerDashboardScreen({
 
         if (!dealerSnapshot.exists()) {
           await signOut(auth);
-          navigation.replace("Login");
+          navigation.reset({ index: 0, routes: [{ name: "Login" }] });
           return;
         }
 
@@ -67,7 +67,7 @@ export default function DealerDashboardScreen({
           data.status?.toUpperCase() !== "APPROVED"
         ) {
           await signOut(auth);
-          navigation.replace("Login");
+          navigation.reset({ index: 0, routes: [{ name: "Login" }] });
           return;
         }
 
@@ -96,7 +96,7 @@ export default function DealerDashboardScreen({
   const handleLogout = async () => {
     try {
       await signOut(auth);
-      navigation.replace("Login");
+      navigation.reset({ index: 0, routes: [{ name: "Login" }] });
     } catch (error) {
       Alert.alert("Error", "Unable to logout. Please try again.");
     }
@@ -121,7 +121,11 @@ export default function DealerDashboardScreen({
         edges={["top", "bottom"]}
       >
         <Text>Dealer information unavailable.</Text>
-        <TouchableOpacity onPress={() => navigation.replace("Login")}>
+        <TouchableOpacity
+          onPress={() =>
+            navigation.reset({ index: 0, routes: [{ name: "Login" }] })
+          }
+        >
           <Text style={styles.link}>Back to Login</Text>
         </TouchableOpacity>
       </SafeAreaView>
