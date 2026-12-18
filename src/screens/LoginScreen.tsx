@@ -21,6 +21,10 @@ import { doc, getDoc } from "firebase/firestore";
 
 import { auth, db } from "../firebase/firebase";
 import { RootStackParamList } from "../Navigator/AppNavigator";
+import {
+  registerPushNotifications,
+  savePushToken,
+} from "../notifications/registerPushNotifications";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Login">;
 type AccountType = "CUSTOMER" | "DEALER";
@@ -32,6 +36,20 @@ export default function LoginScreen({ navigation }: Props) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+
+  const registerDeviceToken = async (uid: string) => {
+    try {
+      const token = await registerPushNotifications();
+
+      if (token) {
+        await savePushToken(uid, token);
+        console.log("Push token saved successfully.");
+      }
+    } catch (error) {
+      // Notification failure should not prevent login.
+      console.error("Unable to save push token:", error);
+    }
+  };
 
   const handleLogin = async () => {
     if (!email.trim() || !password) {
@@ -77,6 +95,8 @@ export default function LoginScreen({ navigation }: Props) {
           return;
         }
 
+        await registerDeviceToken(uid);
+
         navigation.replace("CustomerHome");
         return;
       }
@@ -117,6 +137,8 @@ export default function LoginScreen({ navigation }: Props) {
         return;
       }
 
+      await registerDeviceToken(uid);
+
       console.log("Approved dealer. Opening Dealer Dashboard.");
       navigation.replace("DealerDashboard");
 
@@ -134,7 +156,6 @@ export default function LoginScreen({ navigation }: Props) {
     }
   };
 
-  // Navigate to the correct registration screen
   const handleRegisterNavigation = () => {
     if (accountType === "CUSTOMER") {
       navigation.navigate("CustomerRegistration");
@@ -174,9 +195,7 @@ export default function LoginScreen({ navigation }: Props) {
               Sign in to continue
             </Text>
 
-            <Text style={styles.label}>
-              Select Account Type
-            </Text>
+            <Text style={styles.label}>Select Account Type</Text>
 
             <View style={styles.accountContainer}>
               {(["CUSTOMER", "DEALER"] as AccountType[]).map(
@@ -185,21 +204,17 @@ export default function LoginScreen({ navigation }: Props) {
                     key={type}
                     style={[
                       styles.accountButton,
-                      accountType === type &&
-                        styles.selectedAccount,
+                      accountType === type && styles.selectedAccount,
                     ]}
                     onPress={() => setAccountType(type)}
                   >
                     <Text
                       style={[
                         styles.accountText,
-                        accountType === type &&
-                          styles.selectedText,
+                        accountType === type && styles.selectedText,
                       ]}
                     >
-                      {type === "CUSTOMER"
-                        ? "Customer"
-                        : "Dealer"}
+                      {type === "CUSTOMER" ? "Customer" : "Dealer"}
                     </Text>
                   </TouchableOpacity>
                 )
@@ -238,9 +253,7 @@ export default function LoginScreen({ navigation }: Props) {
               {loading ? (
                 <ActivityIndicator color="#FFFFFF" />
               ) : (
-                <Text style={styles.loginButtonText}>
-                  Login
-                </Text>
+                <Text style={styles.loginButtonText}>Login</Text>
               )}
             </TouchableOpacity>
 
@@ -249,12 +262,8 @@ export default function LoginScreen({ navigation }: Props) {
                 Don't have an account?
               </Text>
 
-              <TouchableOpacity
-                onPress={handleRegisterNavigation}
-              >
-                <Text style={styles.registerLink}>
-                  {" "}Register
-                </Text>
+              <TouchableOpacity onPress={handleRegisterNavigation}>
+                <Text style={styles.registerLink}> Register</Text>
               </TouchableOpacity>
             </View>
           </View>

@@ -31,7 +31,12 @@ yarn-error.*
 *.pem
 
 # local env files
+.env
+.env.*
 .env*.local
+/notification-server/.env
+/notification-server/.env.*
+/notification-server/serviceAccountKey.json
 
 # typescript
 *.tsbuildinfo

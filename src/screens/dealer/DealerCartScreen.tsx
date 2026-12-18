@@ -1,5 +1,5 @@
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   Alert,
   ActivityIndicator,
@@ -13,14 +13,9 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useDealerCart } from "../../context/DealerCartContext";
 import { auth, db } from "../../firebase/firebase";
+import { submitOrderRequest } from "../../services/orderApi";
 
-import {
-  addDoc,
-  collection,
-  doc,
-  getDoc,
-  serverTimestamp,
-} from "firebase/firestore";
+import { doc, getDoc } from "firebase/firestore";
 
 export default function DealerCartScreen({ navigation }: any) {
   const {
@@ -34,8 +29,11 @@ export default function DealerCartScreen({ navigation }: any) {
   } = useDealerCart();
 
   const [loading, setLoading] = useState(false);
+  const checkoutInProgress = useRef(false);
 
   const handleCheckout = async () => {
+    if (checkoutInProgress.current) return;
+
     if (cartItems.length === 0) {
       Alert.alert("Empty Cart", "Please add products before checkout.");
       return;
@@ -48,6 +46,7 @@ export default function DealerCartScreen({ navigation }: any) {
       return;
     }
 
+    checkoutInProgress.current = true;
     try {
       setLoading(true);
 
@@ -73,48 +72,19 @@ export default function DealerCartScreen({ navigation }: any) {
         return;
       }
 
-      // Prepare order items
-      const orderItems = cartItems.map((item) => ({
-        productId: item.product.id,
-        productName: item.product.name,
-        category: item.product.category,
-        unitPrice: item.product.dealerPrice,
-        quantity: item.quantity,
-        totalPrice: item.product.dealerPrice * item.quantity,
-      }));
-
-      // Calculate order total
-      const orderTotal = orderItems.reduce(
-        (total, item) => total + item.totalPrice,
-        0
+      const order = await submitOrderRequest(
+        "dealer-bulk",
+        {
+          items: cartItems.map((item) => ({
+            productId: item.product.id,
+            quantity: item.quantity,
+          })),
+        },
+        currentUser
       );
 
-      // Save bulk order in Firestore
-      const orderData = {
-        userId: currentUser.uid,
-        orderType: "DEALER_BULK",
-
-        dealerName: dealer.name || "",
-        businessName: dealer.businessName || "",
-        email: dealer.email || currentUser.email || "",
-        phone: dealer.phone || "",
-        businessAddress: dealer.businessAddress || "",
-
-        items: orderItems,
-        totalItems,
-        totalAmount: orderTotal,
-
-        paymentMethod: "MANUAL",
-        paymentStatus: "PENDING",
-        orderStatus: "PLACED",
-
-        createdAt: serverTimestamp(),
-      };
-
-      const orderRef = await addDoc(
-        collection(db, "orders"),
-        orderData
-      );
+      const orderRef = { id: order.orderId };
+      const orderTotal = order.totalAmount;
 
       // Clear cart only after successful order creation
       clearCart();
@@ -130,13 +100,12 @@ export default function DealerCartScreen({ navigation }: any) {
         ]
       );
     } catch (error: any) {
-      console.error("Bulk order error:", error);
-
       Alert.alert(
         "Order Failed",
         error.message || "Unable to place your order. Please try again."
       );
     } finally {
+      checkoutInProgress.current = false;
       setLoading(false);
     }
   };

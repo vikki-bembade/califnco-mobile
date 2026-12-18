@@ -14,14 +14,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { RootStackParamList } from "../Navigator/AppNavigator";
 
-import { auth, db } from "../firebase/firebase";
-
-import {
-  addDoc,
-  collection,
-  serverTimestamp,
-} from "firebase/firestore";
-
+import { auth } from "../firebase/firebase";
+import { submitOrderRequest } from "../services/orderApi";
 import { useCart } from "../context/CartContext";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Checkout">;
@@ -104,12 +98,9 @@ export default function CheckoutScreen({ navigation }: Props) {
     setLoading(true);
 
     try {
-      const orderData = {
-        userId: currentUser.uid,
+      const order = await submitOrderRequest("customer", {
         customerName: name.trim(),
-        email: currentUser.email ?? "",
         phone: phone.trim(),
-
         deliveryAddress: {
           address: address.trim(),
           city: city.trim(),
@@ -118,34 +109,16 @@ export default function CheckoutScreen({ navigation }: Props) {
 
         items: cartItems.map(({ product, quantity }) => ({
           productId: product.id,
-          productName: product.name,
-          price: product.price,
           quantity,
-          itemTotal: product.price * quantity,
         })),
-
-        totalItems,
-        totalAmount: subtotal,
-
-        paymentMethod,
-        paymentStatus: "PENDING",
-        orderStatus: "PLACED",
-
-        createdAt: serverTimestamp(),
-      };
-
-      // Wait until Firestore confirms the order write.
-      const orderRef = await addDoc(
-        collection(db, "orders"),
-        orderData
-      );
+      }, currentUser);
 
       // Clear cart only after successful order creation.
       clearCart();
 
       Alert.alert(
         "Order Placed Successfully!",
-        `Your Order ID:\n${orderRef.id}`,
+        `Your Order ID:\n${order.orderId}`,
         [
           {
             text: "View My Orders",
@@ -155,8 +128,6 @@ export default function CheckoutScreen({ navigation }: Props) {
         { cancelable: false }
       );
     } catch (error: any) {
-      console.error("Order Creation Error:", error);
-
       Alert.alert(
         "Order Failed",
         error.message || "Unable to place your order."
