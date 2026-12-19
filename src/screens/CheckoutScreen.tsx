@@ -1,5 +1,5 @@
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -49,7 +49,7 @@ export default function CheckoutScreen({ navigation }: Props) {
   const [paymentMethod, setPaymentMethod] = useState("COD");
   const [savedAddresses, setSavedAddresses] = useState<SavedDeliveryAddress[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
-  const [addressesLoading, setAddressesLoading] = useState(true);
+  const [addressesLoading, setAddressesLoading] = useState(() => Boolean(auth.currentUser));
   const [addressLoadFailed, setAddressLoadFailed] = useState(false);
   const [showAddressForm, setShowAddressForm] = useState(true);
   const [saveAddressForNextOrder, setSaveAddressForNextOrder] = useState(true);
@@ -75,7 +75,6 @@ export default function CheckoutScreen({ navigation }: Props) {
     const uid = auth.currentUser?.uid;
 
     if (!uid) {
-      setAddressesLoading(false);
       return () => {
         active = false;
       };
