@@ -59,11 +59,56 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time;
     }
 
+    function validSavedDeliveryAddress(data) {
+      return data.keys().hasAll([
+          'customerName', 'phone', 'address', 'city', 'pincode', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'customerName', 'phone', 'address', 'city', 'pincode', 'mapLocation', 'createdAt', 'updatedAt'
+        ])
+        && data.customerName is string
+        && data.customerName.size() >= 2
+        && data.customerName.size() <= 120
+        && data.phone is string
+        && data.phone.matches('^[6-9][0-9]{9}$')
+        && data.address is string
+        && data.address.size() >= 5
+        && data.address.size() <= 500
+        && data.city is string
+        && data.city.size() >= 2
+        && data.city.size() <= 100
+        && data.pincode is string
+        && data.pincode.matches('^[0-9]{6}$')
+        && (!('mapLocation' in data) || validDeliveryMapLocation(data.mapLocation));
+    }
+
+    function validDeliveryMapLocation(location) {
+      return location is map
+        && location.keys().hasAll(['latitude', 'longitude'])
+        && location.keys().hasOnly(['latitude', 'longitude'])
+        && location.latitude is number
+        && location.latitude >= -90
+        && location.latitude <= 90
+        && location.longitude is number
+        && location.longitude >= -180
+        && location.longitude <= 180;
+    }
+
     match /users/{userId} {
       allow get: if isSelf(userId) || activeAdmin();
       allow list: if activeAdmin();
       allow create: if isSelf(userId) && validCustomerRegistration(userId);
       allow update, delete: if false;
+
+      match /savedAddresses/{addressId} {
+        allow get, list: if isSelf(userId) && activeCustomer();
+        allow create: if isSelf(userId)
+          && activeCustomer()
+          && validSavedDeliveryAddress(request.resource.data)
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time;
+        allow update, delete: if false;
+      }
     }
 
     match /dealers/{dealerId} {

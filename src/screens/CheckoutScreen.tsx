@@ -1,5 +1,5 @@
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -23,6 +23,13 @@ import {
   verifyRazorpayPayment,
 } from "../services/orderApi";
 import { useCart } from "../context/CartContext";
+import DeliveryMapPickerModal from "../components/DeliveryMapPickerModal";
+import {
+  loadSavedDeliveryAddresses,
+  saveDeliveryAddress,
+  type SavedDeliveryAddress,
+} from "../services/savedDeliveryAddresses";
+import type { DeliveryMapLocation } from "../types/deliveryMapLocation";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Checkout">;
 
@@ -37,7 +44,15 @@ export default function CheckoutScreen({ navigation }: Props) {
   const [address, setAddress] = useState("");
   const [city, setCity] = useState("");
   const [pincode, setPincode] = useState("");
+  const [mapLocation, setMapLocation] = useState<DeliveryMapLocation | null>(null);
+  const [mapPickerVisible, setMapPickerVisible] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState("COD");
+  const [savedAddresses, setSavedAddresses] = useState<SavedDeliveryAddress[]>([]);
+  const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
+  const [addressesLoading, setAddressesLoading] = useState(true);
+  const [addressLoadFailed, setAddressLoadFailed] = useState(false);
+  const [showAddressForm, setShowAddressForm] = useState(true);
+  const [saveAddressForNextOrder, setSaveAddressForNextOrder] = useState(true);
 
   // Prevent leaving Checkout while an order is being saved.
   useEffect(() => {
@@ -54,6 +69,45 @@ export default function CheckoutScreen({ navigation }: Props) {
 
     return unsubscribe;
   }, [navigation]);
+
+  useEffect(() => {
+    let active = true;
+    const uid = auth.currentUser?.uid;
+
+    if (!uid) {
+      setAddressesLoading(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    loadSavedDeliveryAddresses(uid)
+      .then((addresses) => {
+        if (!active) return;
+        setSavedAddresses(addresses);
+        if (addresses.length > 0) {
+          const mostRecent = addresses[0];
+          setSelectedAddressId(mostRecent.id);
+          setName(mostRecent.customerName);
+          setPhone(mostRecent.phone);
+          setAddress(mostRecent.address);
+          setCity(mostRecent.city);
+          setPincode(mostRecent.pincode);
+          setMapLocation(mostRecent.mapLocation || null);
+          setShowAddressForm(false);
+        }
+      })
+      .catch(() => {
+        if (active) setAddressLoadFailed(true);
+      })
+      .finally(() => {
+        if (active) setAddressesLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleContinue = async () => {
     // Prevent duplicate taps and duplicate orders.
@@ -103,6 +157,7 @@ export default function CheckoutScreen({ navigation }: Props) {
           address: address.trim(),
           city: city.trim(),
           pincode: pincode.trim(),
+          ...(mapLocation ? { mapLocation } : {}),
         },
 
         items: cartItems.map(({ product, quantity }) => ({
@@ -111,7 +166,7 @@ export default function CheckoutScreen({ navigation }: Props) {
         })),
       };
 
-      let order: OrderResult;
+      let order: OrderResult | undefined;
       let successTitle = "Order Placed Successfully!";
       if (paymentMethod === "ONLINE") {
         const paymentAttempt = await startRazorpayPayment(checkoutPayload, currentUser);
@@ -126,7 +181,9 @@ export default function CheckoutScreen({ navigation }: Props) {
           );
           successTitle = "Payment Successful!";
         } else {
-          let proof: Awaited<ReturnType<typeof RazorpayCheckout.open>>;
+          let proof: Awaited<ReturnType<typeof RazorpayCheckout.open>> | undefined;
+          let recoveredOrder: OrderResult | undefined;
+          let recoveryMessage = "";
           try {
             proof = await RazorpayCheckout.open({
               key: paymentAttempt.order.keyId,
@@ -142,23 +199,128 @@ export default function CheckoutScreen({ navigation }: Props) {
               },
               theme: { color: "#0877C9" },
             });
-          } catch {
-            Alert.alert(
-              "Payment not completed",
-              "Checkout was closed or did not complete. Your cart is saved. If your bank shows a successful payment, do not pay again; retry this checkout to verify it."
-            );
-            return;
+          } catch (error: unknown) {
+            // Razorpay can capture a payment even when its native sheet
+            // returns an error. Recheck the same server-side intent; this
+            // does not create or reopen a payment.
+            try {
+              const recovery = await startRazorpayPayment(
+                checkoutPayload,
+                currentUser
+              );
+              if (recovery.kind === "completed") {
+                recoveredOrder = recovery.order;
+              } else if (recovery.kind === "verify") {
+                recoveredOrder = await verifyRazorpayPayment(
+                  recovery.requestId,
+                  recovery.proof,
+                  currentUser
+                );
+              } else {
+                recoveryMessage =
+                  "The server could not confirm a captured payment yet.";
+              }
+            } catch (recoveryError: unknown) {
+              recoveryMessage =
+                recoveryError instanceof Error
+                  ? recoveryError.message
+                      .replace(/rzp_(?:live|test)_[a-z0-9]+/gi, "[key hidden]")
+                      .replace(/(key[_ -]?secret\s*[:=]\s*)\S+/gi, "$1[hidden]")
+                      .replace(/\s+/g, " ")
+                      .trim()
+                      .slice(0, 180)
+                  : "Payment status could not be checked.";
+            }
+
+            if (recoveredOrder) {
+              order = recoveredOrder;
+              successTitle = "Payment Successful!";
+            } else {
+              const razorpayError =
+                error && typeof error === "object"
+                  ? (error as { code?: string | number; description?: string })
+                  : undefined;
+              const errorCode =
+                typeof razorpayError?.code === "string" ||
+                typeof razorpayError?.code === "number"
+                  ? String(razorpayError.code)
+                  : "";
+              const errorDescription =
+                typeof razorpayError?.description === "string"
+                  ? razorpayError.description.replace(/\s+/g, " ").trim().slice(0, 180)
+                  : "";
+              const exceptionMessage =
+                error instanceof Error
+                  ? error.message
+                      .replace(/rzp_(?:live|test)_[a-z0-9]+/gi, "[key hidden]")
+                      .replace(/(key[_ -]?secret\s*[:=]\s*)\S+/gi, "$1[hidden]")
+                      .replace(/\s+/g, " ")
+                      .trim()
+                      .slice(0, 180)
+                  : "";
+              const diagnostic = [
+                errorCode ? `Code: ${errorCode}` : "",
+                recoveryMessage,
+                errorDescription || exceptionMessage,
+              ].filter(Boolean).join(" — ");
+              Alert.alert(
+                "Payment not completed",
+                `${diagnostic || "Razorpay checkout did not return a payment result."}\n\nYour cart is saved. The app checked the existing payment attempt without starting another payment. If the dashboard shows an authorized or captured payment, do not pay again; contact support if the app does not confirm the order.`
+              );
+              return;
+            }
           }
 
-          order = await verifyRazorpayPayment(
-            paymentAttempt.requestId,
-            proof,
-            currentUser
-          );
-          successTitle = "Payment Successful!";
+          if (!recoveredOrder) {
+            if (!proof) {
+              throw new Error("Razorpay did not return a payment result.");
+            }
+            order = await verifyRazorpayPayment(
+              paymentAttempt.requestId,
+              proof,
+              currentUser
+            );
+            successTitle = "Payment Successful!";
+          }
         }
       } else {
         order = await submitOrderRequest("customer", checkoutPayload, currentUser);
+      }
+
+      if (!order) {
+        throw new Error("The order result could not be confirmed. Do not pay again.");
+      }
+
+      let addressSaveFailed = false;
+      if (showAddressForm && saveAddressForNextOrder) {
+        let addressSaveTimer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const saved = await Promise.race([
+            saveDeliveryAddress(
+              currentUser.uid,
+              {
+                customerName: name,
+                phone,
+                address,
+                city,
+                pincode,
+                ...(mapLocation ? { mapLocation } : {}),
+              },
+              savedAddresses
+            )
+              .then(() => true)
+              .catch(() => false),
+            new Promise<boolean>((resolve) => {
+              addressSaveTimer = setTimeout(() => resolve(false), 3000);
+            })
+          ]);
+          addressSaveFailed = !saved;
+        } catch {
+          // An address-book write must not undo or hide a confirmed order.
+          addressSaveFailed = true;
+        } finally {
+          if (addressSaveTimer) clearTimeout(addressSaveTimer);
+        }
       }
 
       // Clear cart only after successful order creation.
@@ -166,7 +328,11 @@ export default function CheckoutScreen({ navigation }: Props) {
 
       Alert.alert(
         successTitle,
-        `Your Order ID:\n${order.orderId}`,
+        `Your Order ID:\n${order.orderId}${
+          addressSaveFailed
+            ? "\n\nYour order is placed, but we could not confirm that this address was saved for next time."
+            : ""
+        }`,
         [
           {
             text: "View My Orders",
@@ -236,61 +402,200 @@ export default function CheckoutScreen({ navigation }: Props) {
           Delivery Details
         </Text>
 
-        <Text style={fieldLabelStyle}>Full name</Text>
-        <TextInput
-          style={inputStyle}
-          placeholder="Enter your full name"
-          placeholderTextColor="#718096"
-          value={name}
-          onChangeText={setName}
-          editable={!loading}
-        />
+        {addressesLoading ? (
+          <Text style={{ color: "#64748B", marginTop: 12 }}>
+            Loading saved delivery addresses...
+          </Text>
+        ) : null}
 
-        <Text style={fieldLabelStyle}>Mobile number</Text>
-        <TextInput
-          style={inputStyle}
-          placeholder="Enter your 10-digit mobile number"
-          placeholderTextColor="#718096"
-          keyboardType="phone-pad"
-          maxLength={10}
-          value={phone}
-          onChangeText={setPhone}
-          editable={!loading}
-        />
+        {addressLoadFailed ? (
+          <Text style={{ color: "#B45309", marginTop: 12 }}>
+            Saved addresses could not be loaded. You can still enter delivery details below.
+          </Text>
+        ) : null}
 
-        <Text style={fieldLabelStyle}>Delivery address</Text>
-        <TextInput
-          style={inputStyle}
-          placeholder="House number, street, area, landmark"
-          placeholderTextColor="#718096"
-          multiline
-          textAlignVertical="top"
-          value={address}
-          onChangeText={setAddress}
-          editable={!loading}
-        />
+        {savedAddresses.length > 0 ? (
+          <View style={{ marginTop: 12 }}>
+            <Text style={{ color: "#334155", fontSize: 14, fontWeight: "600", marginBottom: 8 }}>
+              Saved delivery addresses
+            </Text>
+            {savedAddresses.map((savedAddress) => {
+              const selected = selectedAddressId === savedAddress.id && !showAddressForm;
+              return (
+                <TouchableOpacity
+                  key={savedAddress.id}
+                  disabled={loading}
+                  onPress={() => {
+                    setSelectedAddressId(savedAddress.id);
+                    setName(savedAddress.customerName);
+                    setPhone(savedAddress.phone);
+                    setAddress(savedAddress.address);
+                    setCity(savedAddress.city);
+                    setPincode(savedAddress.pincode);
+                    setMapLocation(savedAddress.mapLocation || null);
+                    setShowAddressForm(false);
+                  }}
+                  style={{
+                    backgroundColor: "#FFFFFF",
+                    borderWidth: 1,
+                    borderColor: selected ? "#0877C9" : "#DCE4ED",
+                    borderRadius: 10,
+                    padding: 12,
+                    marginBottom: 8,
+                  }}
+                >
+                  <Text style={{ color: "#1E293B", fontWeight: "600" }}>
+                    {savedAddress.customerName} · {savedAddress.phone}
+                  </Text>
+                  <Text style={{ color: "#475569", marginTop: 4 }}>
+                    {savedAddress.address}, {savedAddress.city} - {savedAddress.pincode}
+                  </Text>
+                  {savedAddress.mapLocation ? (
+                    <Text style={{ color: "#64748B", fontSize: 12, marginTop: 4 }}>
+                      Map pin saved
+                    </Text>
+                  ) : null}
+                  {selected ? (
+                    <Text style={{ color: "#0877C9", fontWeight: "600", marginTop: 6 }}>
+                      Selected for this order
+                    </Text>
+                  ) : null}
+                </TouchableOpacity>
+              );
+            })}
+            <TouchableOpacity
+              disabled={loading}
+              onPress={() => {
+                setSelectedAddressId(null);
+                setName("");
+                setPhone("");
+                setAddress("");
+                setCity("");
+                setPincode("");
+                setMapLocation(null);
+                setSaveAddressForNextOrder(true);
+                setShowAddressForm(true);
+              }}
+              style={{ paddingVertical: 8, alignSelf: "flex-start" }}
+            >
+              <Text style={{ color: "#0877C9", fontWeight: "700" }}>
+                + Add a new address
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
 
-        <Text style={fieldLabelStyle}>City</Text>
-        <TextInput
-          style={inputStyle}
-          placeholder="Enter your city"
-          placeholderTextColor="#718096"
-          value={city}
-          onChangeText={setCity}
-          editable={!loading}
-        />
+        {showAddressForm ? (
+          <>
+            <Text style={fieldLabelStyle}>Full name</Text>
+            <TextInput
+              style={inputStyle}
+              placeholder="Enter your full name"
+              placeholderTextColor="#718096"
+              value={name}
+              onChangeText={setName}
+              editable={!loading}
+            />
 
-        <Text style={fieldLabelStyle}>PIN code</Text>
-        <TextInput
-          style={inputStyle}
-          placeholder="Enter your 6-digit PIN code"
-          placeholderTextColor="#718096"
-          keyboardType="number-pad"
-          maxLength={6}
-          value={pincode}
-          onChangeText={setPincode}
-          editable={!loading}
-        />
+            <Text style={fieldLabelStyle}>Mobile number</Text>
+            <TextInput
+              style={inputStyle}
+              placeholder="Enter your 10-digit mobile number"
+              placeholderTextColor="#718096"
+              keyboardType="phone-pad"
+              maxLength={10}
+              value={phone}
+              onChangeText={setPhone}
+              editable={!loading}
+            />
+
+            <Text style={fieldLabelStyle}>Delivery address</Text>
+            <TextInput
+              style={inputStyle}
+              placeholder="House number, street, area, landmark"
+              placeholderTextColor="#718096"
+              multiline
+              textAlignVertical="top"
+              value={address}
+              onChangeText={(value) => {
+                setAddress(value);
+                setMapLocation(null);
+              }}
+              editable={!loading}
+            />
+
+            <Text style={fieldLabelStyle}>City</Text>
+            <TextInput
+              style={inputStyle}
+              placeholder="Enter your city"
+              placeholderTextColor="#718096"
+              value={city}
+              onChangeText={(value) => {
+                setCity(value);
+                setMapLocation(null);
+              }}
+              editable={!loading}
+            />
+
+            <Text style={fieldLabelStyle}>PIN code</Text>
+            <TextInput
+              style={inputStyle}
+              placeholder="Enter your 6-digit PIN code"
+              placeholderTextColor="#718096"
+              keyboardType="number-pad"
+              maxLength={6}
+              value={pincode}
+              onChangeText={(value) => {
+                setPincode(value);
+                setMapLocation(null);
+              }}
+              editable={!loading}
+            />
+
+            <View style={{ marginTop: 16 }}>
+              <Text style={fieldLabelStyle}>Delivery location on map</Text>
+              <Text style={{ color: "#64748B", fontSize: 12, marginTop: 4 }}>
+                Select the exact drop-off point. Keep the street address, city, and PIN code above complete.
+              </Text>
+              <TouchableOpacity
+                disabled={loading}
+                onPress={() => setMapPickerVisible(true)}
+                accessibilityRole="button"
+                style={{
+                  backgroundColor: "#FFFFFF",
+                  borderWidth: 1,
+                  borderColor: mapLocation ? "#0877C9" : "#DCE4ED",
+                  borderRadius: 10,
+                  padding: 14,
+                  marginTop: 8,
+                  alignItems: "center",
+                }}
+              >
+                <Text style={{ color: "#0877C9", fontWeight: "700" }}>
+                  {mapLocation ? "Update map pin" : "Choose on map"}
+                </Text>
+              </TouchableOpacity>
+              {mapLocation ? (
+                <Text style={{ color: "#475569", fontSize: 12, marginTop: 6 }}>
+                  Pin selected: {mapLocation.latitude.toFixed(6)}, {mapLocation.longitude.toFixed(6)}
+                </Text>
+              ) : null}
+            </View>
+
+            <TouchableOpacity
+              disabled={loading}
+              onPress={() => setSaveAddressForNextOrder((value) => !value)}
+              style={{ flexDirection: "row", alignItems: "center", marginTop: 14 }}
+            >
+              <Text style={{ color: saveAddressForNextOrder ? "#0877C9" : "#64748B", fontSize: 16 }}>
+                {saveAddressForNextOrder ? "☑" : "□"}
+              </Text>
+              <Text style={{ color: "#475569", marginLeft: 8, flex: 1 }}>
+                Save this address to your account for future orders
+              </Text>
+            </TouchableOpacity>
+          </>
+        ) : null}
 
         <Text style={{ fontSize: 18, fontWeight: "bold", marginTop: 25 }}>
           Payment Method
@@ -387,6 +692,16 @@ export default function CheckoutScreen({ navigation }: Props) {
           )}
         </TouchableOpacity>
       </ScrollView>
+      {mapPickerVisible ? (
+        <DeliveryMapPickerModal
+          initialLocation={mapLocation}
+          onClose={() => setMapPickerVisible(false)}
+          onConfirm={(location) => {
+            setMapLocation(location);
+            setMapPickerVisible(false);
+          }}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }

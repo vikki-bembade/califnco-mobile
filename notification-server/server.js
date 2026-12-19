@@ -117,6 +117,26 @@ function requireText(value, label, maxLength) {
   return value.trim();
 }
 
+function normalizeMapLocation(value) {
+  requireObject(value, "Map location");
+  requireOnlyKeys(value, ["latitude", "longitude"], "Map location");
+
+  if (
+    typeof value.latitude !== "number" ||
+    !Number.isFinite(value.latitude) ||
+    value.latitude < -90 ||
+    value.latitude > 90 ||
+    typeof value.longitude !== "number" ||
+    !Number.isFinite(value.longitude) ||
+    value.longitude < -180 ||
+    value.longitude > 180
+  ) {
+    throw new ApiError(400, "Map location coordinates are invalid.");
+  }
+
+  return { latitude: value.latitude, longitude: value.longitude };
+}
+
 function normalizeOrderRequest(kind, body) {
   requireObject(body, "Request");
 
@@ -165,11 +185,18 @@ function normalizeOrderRequest(kind, body) {
     }
 
     requireObject(body.deliveryAddress, "Delivery address");
-    requireOnlyKeys(body.deliveryAddress, ["address", "city", "pincode"], "Delivery address");
+    requireOnlyKeys(
+      body.deliveryAddress,
+      ["address", "city", "pincode", "mapLocation"],
+      "Delivery address"
+    );
     const deliveryAddress = {
       address: requireText(body.deliveryAddress.address, "Delivery address", 500),
       city: requireText(body.deliveryAddress.city, "City", 100),
       pincode: requireText(body.deliveryAddress.pincode, "PIN code", 6),
+      ...(body.deliveryAddress.mapLocation === undefined
+        ? {}
+        : { mapLocation: normalizeMapLocation(body.deliveryAddress.mapLocation) }),
     };
     if (!/^\d{6}$/.test(deliveryAddress.pincode)) {
       throw new ApiError(400, "Enter a valid 6-digit PIN code.");
